@@ -76,7 +76,7 @@ see note, **no** = not implemented.
 | Reliability | USB DFU | **no** | |
 | Dev tools | Shell: `md`, `mw`, `boot`, `reset`, `printenv`, ... | yes | |
 | Dev tools | Network boot: DHCP + TFTP | yes | virtio-net; compile-time option |
-| Dev tools | Kconfig / `menuconfig` build system | yes | bundled kconfiglib, no extra install |
+| Dev tools | Kconfig / `menuconfig` build system | yes | standard `kconfig-conf` / `kconfig-mconf` front ends |
 
 ### Development and production builds
 
@@ -101,7 +101,8 @@ Every board has two defconfigs that implement this split:
 Debian/Ubuntu package names:
 
 ```sh
-sudo apt install make python3 openssl device-tree-compiler u-boot-tools \
+sudo apt install make gcc libssl-dev libfdt-dev kconfig-frontends-nox \
+     openssl device-tree-compiler u-boot-tools \
      qemu-system-arm qemu-system-misc \
      gcc-arm-none-eabi gcc-aarch64-linux-gnu gcc-riscv64-unknown-elf
 # only for the test-suite:
@@ -162,11 +163,11 @@ make O=build/arm64 -j8                 # -> spl.bin, nanoboot.bin, nanoboot.img
 make O=build/arm64 payload             # -> payload.bin, the test "kernel"
 
 # a signed FIT image
-tools/mkfit.py --arch arm64 --kernel build/arm64/payload.bin --load 0x40200000 \
+tools/mkfit.sh --arch arm64 --kernel build/arm64/payload.bin --load 0x40200000 \
                --key keys/dev.pem -o build/arm64/demo.itb
 
 # boot flash image: SPL, main stage and the FIT in slot A
-tools/mkflash.py --board board/qemu-virt/board.h --size 64M -o build/arm64/flash.img \
+tools/bin/mkflash --board board/qemu-virt/board.h --size 64M -o build/arm64/flash.img \
                spl=build/arm64/spl.bin nanoboot=build/arm64/nanoboot.img \
                slot_a=build/arm64/demo.itb
 
@@ -191,9 +192,9 @@ RISC-V needs an SBI implementation underneath Linux. NanoBoot loads OpenSBI
 stage and enters the kernel through it in S-mode:
 
 ```sh
-tools/nbimage.py create --type firmware --load 0x80000000 --key keys/dev.pem \
+tools/bin/nbimage create --type firmware --load 0x80000000 --key keys/dev.pem \
     -o build/riscv64/sbi.img /usr/share/qemu/opensbi-riscv64-generic-fw_dynamic.bin
-tools/mkflash.py --board board/qemu-virt/board.h --size 32M -o build/riscv64/flash.img \
+tools/bin/mkflash --board board/qemu-virt/board.h --size 32M -o build/riscv64/flash.img \
     spl=build/riscv64/spl.bin nanoboot=build/riscv64/nanoboot.img \
     sbi=build/riscv64/sbi.img slot_a=build/riscv64/demo.itb
 qemu-system-riscv64 -M virt -bios none -m 512M -nographic \
@@ -249,13 +250,13 @@ The same steps by hand, for a dev build:
 
 ```sh
 test/fetch_linux.sh arm64        # Debian installer kernel + initrd -> build/linux/arm64/
-tools/mkfit.py --arch arm64 --kernel build/linux/arm64/kernel --gzip --load 0x40200000 \
+tools/mkfit.sh --arch arm64 --kernel build/linux/arm64/kernel --gzip --load 0x40200000 \
                --ramdisk build/linux/arm64/initrd.gz --key keys/dev.pem -o linux.itb
 
 # put it on an ext4 disk (no root needed) and point slot A at the file
 mkdir -p rootfs/boot && cp linux.itb rootfs/boot/
 truncate -s 192M disk.img && mke2fs -q -t ext4 -d rootfs disk.img
-tools/mkflash.py --board board/qemu-virt/board.h --size 64M -o flash.img \
+tools/bin/mkflash --board board/qemu-virt/board.h --size 64M -o flash.img \
     spl=build/arm64/spl.bin nanoboot=build/arm64/nanoboot.img \
     --env boot_a=virtio0:0:/boot/linux.itb
 
@@ -379,22 +380,25 @@ machine-local settings (for example extending `PATH` to a toolchain).
 
 ## Images and host tools
 
-All tools are in `tools/`, need only Python 3 and the `openssl`, `mkimage`,
-`fdtput` commands, and print help with `-h`.
+The host tools are small C programs in `tools/` (OpenSSL for RSA and SHA-256,
+libfdt for FIT editing) plus one shell script. The build compiles them into
+`tools/bin/` on first use; `make tools` or `make -C tools` builds them alone.
+Each prints its usage when run without arguments. There is no Python anywhere
+in the build, the tools or the tests.
 
 | Tool | Purpose |
 |------|---------|
-| `mkfit.py` | build a FIT from kernel / device trees / ramdisk and sign it |
-| `nbsign.py` | sign the configurations of an existing FIT |
-| `nbimage.py` | create or inspect NanoBoot containers: main stage, OpenSBI (`firmware`), `falcon` |
-| `nbkey.py` | `hash <pem>`: key hash for the OTP fuses; `c <pem>`: C source (used by the build) |
-| `mkflash.py` | assemble / update a boot-flash image, pre-load environment and fuses |
-| `ymodem_send.py` | YMODEM sender for recovery mode and `loady` (serial port or QEMU socket) |
+| `mkfit.sh` | build a FIT from kernel / device trees / ramdisk and sign it |
+| `bin/nbsign` | sign the configurations of an existing FIT |
+| `bin/nbimage` | create or inspect NanoBoot containers: main stage, OpenSBI (`firmware`), `falcon` |
+| `bin/nbkey` | `hash <pem>`: key hash for the OTP fuses; `c <pem>`: C source (used by the build) |
+| `bin/mkflash` | assemble / update a boot-flash image, pre-load environment and fuses |
+| `bin/ymodem_send` | YMODEM sender for recovery mode and `loady` (serial port or QEMU socket) |
 
 ### FIT images
 
 ```sh
-tools/mkfit.py --arch arm64 --kernel Image --gzip --load 0x40200000 \
+tools/mkfit.sh --arch arm64 --kernel Image --gzip --load 0x40200000 \
     --dtb board-revA.dtb:acme,board-a --dtb board-revB.dtb:acme,board-b \
     --ramdisk initramfs.cpio.gz --key keys/prod.pem --rollback 7 -o image.itb
 ```
@@ -407,9 +411,9 @@ tools/mkfit.py --arch arm64 --kernel Image --gzip --load 0x40200000 \
   with `--gzip`) or a self-extracting `zImage`. The ramdisk is passed through
   untouched and used in place unless `--ramdisk-load` is given.
 * FITs made directly with `mkimage` work as well, as long as the image data is
-  embedded (no `-E`), then sign them with `nbsign.py`.
+  embedded (no `-E`), then sign them with `bin/nbsign`.
 
-**Signature format.** `nbsign.py` adds `/configurations/<conf>/signature` with
+**Signature format.** `bin/nbsign` adds `/configurations/<conf>/signature` with
 `algo`, `key-name-hint` and `value`. The RSA PKCS#1 v1.5 / SHA-256 signature
 covers the configuration name, its `rollback-index` and, for each of kernel,
 fdt and ramdisk: image name, `type`, `compression`, `load`, `entry` and the
@@ -422,7 +426,7 @@ with `mkimage -k` (U-Boot's region hashing) are not understood.
 ```sh
 openssl genrsa -out keys/prod.pem 4096     # keep this file secret and off the build host if possible
 make O=build/prod menuconfig                # Security -> RSA key = keys/prod.pem
-tools/nbkey.py hash keys/prod.pem           # value to burn into the OTP fuses
+tools/bin/nbkey hash keys/prod.pem           # value to burn into the OTP fuses
 ```
 
 `keys/dev.pem` is generated automatically for development and must never be
@@ -431,11 +435,11 @@ used in a product.
 ### Flash images
 
 ```sh
-tools/mkflash.py --board board/qemu-virt/board.h --size 64M -o flash.img \
+tools/bin/mkflash --board board/qemu-virt/board.h --size 64M -o flash.img \
     spl=spl.bin nanoboot=nanoboot.img slot_a=a.itb slot_b=b.itb recovery=golden.itb \
     --env slot=a --env bootargs_a="root=/dev/vda2 ro" \
     --otp-key keys/prod.pem --otp-rollback 3 --otp-secure
-tools/mkflash.py --board board/qemu-virt/board.h --size 64M -o flash.img --update slot_b=new.itb
+tools/bin/mkflash --board board/qemu-virt/board.h --size 64M -o flash.img --update slot_b=new.itb
 ```
 
 Partition offsets are parsed from the board header, so the tool always matches
@@ -538,7 +542,7 @@ boot ROM (SoC)  --verifies-->  SPL  --verifies-->  main stage  --verifies-->  FI
   fatal for that image, in every build.
 * The signature policy is `VERIFY_WARN` (development: report and continue) or
   `VERIFY_ENFORCE` (production: refuse). Blowing the **secure-boot fuse**
-  (`otp secure`, `mkflash.py --otp-secure`) enforces signatures even on a
+  (`otp secure`, `mkflash --otp-secure`) enforces signatures even on a
   development build.
 * **Anti-rollback:** each signed FIT configuration and falcon container carries
   a `rollback-index`. Images below the fuse counter are refused. When a
@@ -583,9 +587,9 @@ line already in `/chosen`). Two ways to create it:
 
 ```sh
 # on the build host (signed - required when signatures are enforced)
-tools/nbimage.py create --type falcon --load 0x40200000 --dtb board.dtb \
+tools/bin/nbimage create --type falcon --load 0x40200000 --dtb board.dtb \
     --dtb-load 0x4d000000 --rollback 7 --key keys/prod.pem -o falcon.img Image
-tools/mkflash.py ... falcon=falcon.img --env falcon=1
+tools/bin/mkflash ... falcon=falcon.img --env falcon=1
 ```
 
 ```
@@ -608,8 +612,8 @@ serial line with YMODEM, verifies it under the normal signature and rollback
 policy, writes it to slot A, resets the boot state and reboots:
 
 ```sh
-tools/ymodem_send.py --port /dev/ttyUSB0 image.itb      # real board
-tools/ymodem_send.py --socket /tmp/nb.sock image.itb    # QEMU -serial unix:/tmp/nb.sock,server=on,wait=off
+tools/bin/ymodem_send --port /dev/ttyUSB0 image.itb      # real board
+tools/bin/ymodem_send --socket /tmp/nb.sock image.itb    # QEMU -serial unix:/tmp/nb.sock,server=on,wait=off
 sb --ymodem image.itb < /dev/ttyUSB0 > /dev/ttyUSB0     # lrzsz works too
 ```
 
@@ -659,9 +663,9 @@ nanoboot> reset
 ## Testing
 
 ```sh
-test/run_tests.py                      # all architectures, ~7 minutes
-test/run_tests.py --arch riscv64 -k falcon -v
-test/run_tests.py --list
+test/run_tests.sh                      # all architectures, ~7 minutes
+test/run_tests.sh --arch riscv64 -k falcon -v
+test/run_tests.sh --list
 test/fetch_linux.sh                    # optional: enables the linux_boot test
 ```
 
@@ -703,8 +707,8 @@ Result of the last full run on the development machine (GCC 13.2/13.3,
 QEMU 8.2.2): **69 tests, 69 passed** (23 per architecture).
 
 Not covered by tests, stated plainly: physical hardware, the eMMC
-initialisation path, the SP805 watchdog driver, the interactive `menuconfig`
-UI, and using `fw_setenv` from a running Linux (the on-flash format is
+initialisation path, the SP805 watchdog driver, navigating the `menuconfig`
+UI (it starts and renders; options were only changed through defconfigs), and using `fw_setenv` from a running Linux (the on-flash format is
 U-Boot's, the tool itself was not run).
 
 ---
@@ -767,7 +771,7 @@ done yet.
   is entered in the same mode.
 * **RISC-V.** Entry in M-mode with `a0` = hart id, `a1` = device tree. Put an
   OpenSBI `fw_dynamic.bin` built for your platform into the `sbi` partition
-  (`nbimage.py create --type firmware --load <FW_TEXT_START>`). Set
+  (`nbimage create --type firmware --load <FW_TEXT_START>`). Set
   `BOARD_CLINT_BASE`, `BOARD_TIMER_HZ` and `BOARD_MAX_HARTS`. Hart 0 is the
   boot hart.
 * The device tree handed to Linux comes from the FIT (recommended on real
@@ -779,9 +783,9 @@ done yet.
 make O=build/myboard myboard_prod_defconfig
 make O=build/myboard -j8 CROSS_COMPILE=aarch64-none-elf-
 
-tools/mkfit.py --arch arm64 --kernel Image --gzip --load <addr> --dtb myboard.dtb \
+tools/mkfit.sh --arch arm64 --kernel Image --gzip --load <addr> --dtb myboard.dtb \
                --key keys/prod.pem --rollback 1 -o image.itb
-tools/mkflash.py --board board/myboard/board.h --size <flash size> -o flash.img \
+tools/bin/mkflash --board board/myboard/board.h --size <flash size> -o flash.img \
                spl=build/myboard/spl.bin nanoboot=build/myboard/nanoboot.img \
                slot_a=image.itb slot_b=image.itb recovery=image.itb
 ```
@@ -860,11 +864,10 @@ lib/                      string, printf, crc32, sha256, rsa, fdt, inflate
 drivers/                  uart, CFI flash, OTP, PCI, watchdog, SDHCI, virtio
 fs/                       MBR/GPT, FAT, ext4
 net/net.c                 ARP, UDP, DHCP, TFTP
-tools/                    host tools (Python)
-scripts/kconfig/          bundled kconfiglib (ISC license, see LICENSE.kconfiglib)
+tools/                    host tools (C sources, mkfit.sh; binaries in tools/bin/)
 scripts/qemu-demo.sh      build + run the demo payload in QEMU
 scripts/qemu-linux.sh     build + boot real Linux to a shell in QEMU
-test/                     test-suite, test kernel, Linux fetch script
+test/                     test-suite (run_tests.sh + nbtest.c), test kernel, Linux fetch script
 configs/                  defconfigs
 ```
 
@@ -873,4 +876,3 @@ configs/                  defconfigs
 NanoBoot's own sources carry `SPDX-License-Identifier: MIT` tags as a
 placeholder; pick the license you want for the project and adjust the tags
 (there is no top-level LICENSE file yet).
-`scripts/kconfig/` contains Kconfiglib by Ulf Magnusson under the ISC license.

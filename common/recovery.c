@@ -40,7 +40,7 @@ void NORETURN recovery_mode(const char *why)
 	wdt_stop();
 	for (;;) {
 		printf("\n*** RECOVERY MODE (%s) ***\n", why);
-		printf("Send a%s FIT image with YMODEM now (tools/ymodem_send.py or 'sb').\n",
+		printf("Send a%s FIT image with YMODEM now (tools/bin/ymodem_send or 'sb').\n",
 		       secure_enforced() ? " signed" : "");
 		if (ymodem_receive(addr, CONFIG_LOAD_MAX_SIZE, &len, name, sizeof(name))) {
 			mdelay(500);

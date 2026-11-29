@@ -6,16 +6,18 @@
 #
 O ?= build
 Q ?= @
-PYTHON ?= python3
+KCONFIG_CONF ?= kconfig-conf
+KCONFIG_MCONF ?= kconfig-mconf
+HOSTCC ?= cc
 srctree := $(patsubst %/,%,$(dir $(abspath $(lastword $(MAKEFILE_LIST)))))
 
 -include $(srctree)/local.mk
 
-export KCONFIG_CONFIG := $(O)/.config
-KCONF := $(srctree)/scripts/kconfig
+export KCONFIG_CONFIG := $(abspath $(O))/.config
+TOOLS := $(srctree)/tools/bin
 
 # ---------------------------------------------------------------- config
-ifeq ($(filter %config help clean distclean,$(MAKECMDGOALS)),)
+ifeq ($(filter %config help clean distclean tools,$(MAKECMDGOALS)),)
 ifeq ($(wildcard $(KCONFIG_CONFIG)),)
 $(error No configuration in $(O). Run: make O=$(O) <board>_defconfig   (see 'make help'))
 endif
@@ -100,7 +102,7 @@ SPL_OBJS := $(addprefix $(O)/spl/,$(spl-y:$(GEN)/%=gen/%))
 MAIN_OBJS := $(addprefix $(O)/main/,$(main-y:$(GEN)/%=gen/%))
 
 # ---------------------------------------------------------------- targets
-.PHONY: all clean distclean help menuconfig savedefconfig olddefconfig size FORCE
+.PHONY: all clean distclean help defconfig menuconfig savedefconfig olddefconfig size tools FORCE
 all: $(O)/spl.bin $(O)/nanoboot.img size
 
 help:
@@ -109,26 +111,45 @@ help:
 	@echo "  make O=<dir> menuconfig         change the configuration"
 	@echo "  make O=<dir>                    build spl.bin, nanoboot.bin, nanoboot.img"
 	@echo "  make O=<dir> savedefconfig      write minimal config to <dir>/defconfig"
+	@echo "  make tools                      build the host tools in tools/bin/"
 	@echo "  CROSS_COMPILE=<prefix>          toolchain prefix (default depends on arch)"
 
+# Kconfig front ends from the 'kconfig-frontends' package (the Linux kernel's conf/mconf)
+KCONF_CHECK = command -v $(1) >/dev/null || { echo "*** $(1) not found: install kconfig-frontends (apt install kconfig-frontends-nox)"; exit 1; }
 %_defconfig: FORCE
 	$(Q)mkdir -p $(O)
-	$(Q)cd $(srctree) && $(PYTHON) $(KCONF)/defconfig.py --kconfig Kconfig configs/$@
+	$(Q)$(call KCONF_CHECK,$(KCONFIG_CONF))
+	$(Q)cd $(srctree) && $(KCONFIG_CONF) --defconfig=configs/$@ Kconfig >/dev/null
+# make O=<dir> defconfig DEFCONFIG=<file>: configure from any defconfig file
+defconfig: FORCE
+	$(Q)mkdir -p $(O)
+	$(Q)$(call KCONF_CHECK,$(KCONFIG_CONF))
+	$(Q)cd $(srctree) && $(KCONFIG_CONF) --defconfig=$(abspath $(DEFCONFIG)) Kconfig >/dev/null
 menuconfig: FORCE
-	$(Q)cd $(srctree) && $(PYTHON) $(KCONF)/menuconfig.py Kconfig
+	$(Q)$(call KCONF_CHECK,$(KCONFIG_MCONF))
+	$(Q)cd $(srctree) && $(KCONFIG_MCONF) Kconfig
 savedefconfig: FORCE
-	$(Q)cd $(srctree) && $(PYTHON) $(KCONF)/savedefconfig.py --kconfig Kconfig --out $(abspath $(O))/defconfig
+	$(Q)cd $(srctree) && $(KCONFIG_CONF) --savedefconfig=$(abspath $(O))/defconfig Kconfig
 olddefconfig: FORCE
-	$(Q)cd $(srctree) && $(PYTHON) $(KCONF)/olddefconfig.py Kconfig
+	$(Q)cd $(srctree) && $(KCONFIG_CONF) --olddefconfig Kconfig >/dev/null
 
+# config.h: every "CONFIG_X=value" line of .config becomes "#define CONFIG_X value" (y -> 1)
 $(GEN)/config.h: $(KCONFIG_CONFIG) $(srctree)/Kconfig
 	$(Q)mkdir -p $(GEN)
-	$(Q)cd $(srctree) && $(PYTHON) $(KCONF)/genconfig.py --header-path $(abspath $@) Kconfig
+	$(Q)awk '/^CONFIG_[A-Za-z0-9_]+=/ { i = index($$0, "="); v = substr($$0, i + 1); if (v == "y") v = "1"; \
+		print "#define " substr($$0, 1, i - 1) " " v }' $(KCONFIG_CONFIG) > $@
+
+# host tools (C, need OpenSSL and libfdt): tools/bin/
+HOSTTOOLS := $(TOOLS)/.built
+$(HOSTTOOLS): $(wildcard $(srctree)/tools/*.c $(srctree)/tools/*.h) $(srctree)/tools/Makefile
+	$(Q)$(MAKE) --no-print-directory -C $(srctree)/tools HOSTCC="$(HOSTCC)"
+	$(Q)touch $@
+tools: $(HOSTTOOLS)
 
 KEY := $(call unq,$(CONFIG_RSA_KEY))
 KEYPATH := $(if $(filter /%,$(KEY)),$(KEY),$(srctree)/$(KEY))
-$(GEN)/pubkey.c: $(KEYPATH) $(srctree)/tools/nbkey.py $(GEN)/config.h
-	$(Q)$(PYTHON) $(srctree)/tools/nbkey.py c $(KEYPATH) > $@
+$(GEN)/pubkey.c: $(KEYPATH) $(HOSTTOOLS) $(GEN)/config.h
+	$(Q)$(TOOLS)/nbkey c $(KEYPATH) > $@
 $(srctree)/keys/dev.pem:
 	@echo "  KEYGEN  $@ (development key - do NOT ship)"
 	$(Q)mkdir -p $(dir $@) && openssl genrsa -out $@ 2048 2>/dev/null
@@ -181,9 +202,9 @@ $(O)/%.bin: $(O)/%.elf
 	$(Q)$(OBJCOPY) -O binary $< $@
 
 SIGN := $(if $(CONFIG_SIGNATURE),--key $(KEYPATH),)
-$(O)/nanoboot.img: $(O)/nanoboot.bin $(srctree)/tools/nbimage.py
+$(O)/nanoboot.img: $(O)/nanoboot.bin $(HOSTTOOLS)
 	@echo "  NBIMG   $@"
-	$(Q)$(PYTHON) $(srctree)/tools/nbimage.py create --type main --load $(CONFIG_TEXT_BASE) \
+	$(Q)$(TOOLS)/nbimage create --type main --load $(CONFIG_TEXT_BASE) \
 		--entry $(CONFIG_TEXT_BASE) $(SIGN) -o $@ $<
 
 size: $(O)/spl.bin $(O)/nanoboot.bin

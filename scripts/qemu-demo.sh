@@ -7,7 +7,7 @@
 #   scripts/qemu-demo.sh <arm64|arm|riscv64> [dev|prod] [extra qemu arguments...]
 #
 # Leave QEMU with Ctrl-A X. To boot your own kernel instead of the demo
-# payload, build a FIT with tools/mkfit.py and pass it as KERNEL_FIT=<file>.
+# payload, build a FIT with tools/mkfit.sh and pass it as KERNEL_FIT=<file>.
 set -e
 cd "$(dirname "$0")/.."
 
@@ -32,15 +32,15 @@ parts="spl=$O/spl.bin nanoboot=$O/nanoboot.img"
 if [ -n "$KERNEL_FIT" ]; then
 	parts="$parts slot_a=$KERNEL_FIT"
 else
-	tools/mkfit.py --arch $arch --kernel $O/payload.bin --load $load --key $KEY -o $O/demo.itb
+	tools/mkfit.sh --arch $arch --kernel $O/payload.bin --load $load --key $KEY -o $O/demo.itb
 	parts="$parts slot_a=$O/demo.itb"
 fi
 if [ $arch = riscv64 ]; then
 	# Linux (and the demo payload) run in S-mode on top of OpenSBI, which NanoBoot loads and verifies
-	tools/nbimage.py create --type firmware --load 0x80000000 --key $KEY -o $O/sbi.img "$OPENSBI"
+	tools/bin/nbimage create --type firmware --load 0x80000000 --key $KEY -o $O/sbi.img "$OPENSBI"
 	parts="$parts sbi=$O/sbi.img"
 fi
-tools/mkflash.py --board board/qemu-virt/board.h --size $flash -o $O/flash.img $parts
+tools/bin/mkflash --board board/qemu-virt/board.h --size $flash -o $O/flash.img $parts
 
 echo
 echo "### starting QEMU ($arch, $flavour) - Ctrl-A X to quit"

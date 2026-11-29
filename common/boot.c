@@ -108,7 +108,7 @@ static int falcon_save(const struct fit_conf *c, ulong load, ulong ksize, ulong 
 	       NBIMG_HDR_SIZE + h->size + h->size2);
 	if (secure_enforced())
 		printf("falcon: NOTE signatures are enforced - the SPL only accepts a container\n"
-		       "        signed on the build host (tools/nbimage.py --type falcon --key)\n");
+		       "        signed on the build host (tools/bin/nbimage --type falcon --key)\n");
 	return 0;
 }
 

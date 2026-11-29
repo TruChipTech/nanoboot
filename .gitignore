@@ -1,9 +1,9 @@
-# build output (make O=build/...; test/run_tests.py; test/fetch_linux.sh)
+# build output (make O=build/...; test/run_tests.sh; test/fetch_linux.sh)
 /build/
 # locally unpacked cross toolchains and machine-local make settings
 /toolchains/
 /local.mk
 # signing keys: never commit private keys
 /keys/*.pem
-__pycache__/
-*.pyc
+# host tools built from tools/*.c
+/tools/bin/

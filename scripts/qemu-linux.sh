@@ -43,7 +43,7 @@ if [ -z "$INSTALLER" ]; then
 	initrd=$L/initrd-shell.gz
 	scripts/linux-shell-initrd.sh $L/initrd.gz $initrd
 fi
-tools/mkfit.py --arch $arch --kernel $L/kernel $gz --load $load --ramdisk $initrd --key $KEY -o $O/linux.itb
+tools/mkfit.sh --arch $arch --kernel $L/kernel $gz --load $load --ramdisk $initrd --key $KEY -o $O/linux.itb
 
 # ext4 disk holding /boot/linux.itb (mke2fs -d needs no root)
 tree=$O/linux-rootfs
@@ -55,10 +55,10 @@ mke2fs -q -t ext4 -d $tree $O/linux-disk.img
 
 parts="spl=$O/spl.bin nanoboot=$O/nanoboot.img"
 if [ $arch = riscv64 ]; then
-	tools/nbimage.py create --type firmware --load 0x80000000 --key $KEY -o $O/sbi.img "$OPENSBI"
+	tools/bin/nbimage create --type firmware --load 0x80000000 --key $KEY -o $O/sbi.img "$OPENSBI"
 	parts="$parts sbi=$O/sbi.img"
 fi
-tools/mkflash.py --board board/qemu-virt/board.h --size $flash -o $O/flash-linux.img \
+tools/bin/mkflash --board board/qemu-virt/board.h --size $flash -o $O/flash-linux.img \
 	$parts
 
 echo

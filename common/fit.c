@@ -150,7 +150,7 @@ static void digest_image(struct sha256_ctx *s, const void *fit, const char *role
 }
 
 /*
- * Configuration signature (written by tools/nbsign.py):
+ * Configuration signature (written by tools/bin/nbsign):
  *   /configurations/<conf>/signature { algo = "sha256,rsaNNNN"; value = <...>; }
  * It covers the configuration name, rollback index and, for the kernel, fdt
  * and ramdisk it references: name, type, compression, load, entry and the
