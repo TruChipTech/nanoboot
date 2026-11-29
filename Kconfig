@@ -1,0 +1,374 @@
+mainmenu "NanoBoot Configuration"
+
+choice
+	prompt "Architecture"
+	default ARM64
+
+config ARM
+	bool "ARM (ARMv7-A, 32-bit)"
+
+config ARM64
+	bool "ARM64 (ARMv8-A, AArch64)"
+
+config RISCV
+	bool "RISC-V (RV64)"
+
+endchoice
+
+choice
+	prompt "Board"
+	default BOARD_QEMU_VIRT
+
+config BOARD_QEMU_VIRT
+	bool "QEMU 'virt' machine"
+	help
+	  The QEMU virt machine for the selected architecture. Boots from
+	  the first CFI parallel flash (pflash0) exactly like a real board
+	  boots from NOR flash.
+
+endchoice
+
+config BOARD_DIR
+	string
+	default "qemu-virt" if BOARD_QEMU_VIRT
+
+menu "Memory layout"
+
+config RAM_BASE
+	hex "DRAM base address"
+	default 0x80000000 if RISCV
+	default 0x40000000
+
+config RAM_MIN_SIZE
+	hex "Minimum DRAM size assumed by the layout below"
+	default 0x10000000
+
+config FLASH_BASE
+	hex "Boot flash base address (memory mapped)"
+	default 0x20000000 if RISCV
+	default 0x00000000
+
+config SPL_TEXT_BASE
+	hex "SPL link address (XIP in boot flash)"
+	default 0x20000000 if RISCV
+	default 0x00000000
+
+config SPL_RAM_BASE
+	hex "SPL data/stack address (on-chip SRAM)"
+	default 0x8E000000 if RISCV
+	default 0x4E000000
+	help
+	  The SPL executes in place from flash; only .data/.bss/stack live
+	  here. On a real SoC point this at the internal SRAM that is
+	  usable before DRAM training.
+
+config SPL_RAM_SIZE
+	hex "SPL data/stack size"
+	default 0x10000
+
+config TEXT_BASE
+	hex "Main stage link/load address (in DRAM)"
+	default 0x8E100000 if RISCV
+	default 0x4E100000
+
+config STACK_SIZE
+	hex "Main stage stack size"
+	default 0x8000
+
+config LOAD_ADDR
+	hex "Default image staging address (loadaddr)"
+	default 0x86000000 if RISCV
+	default 0x46000000
+
+config LOAD_MAX_SIZE
+	hex "Maximum size of a staged image"
+	default 0x07000000
+
+config FDT_ADDR
+	hex "Address of the device tree handed to the OS"
+	default 0x8D000000 if RISCV
+	default 0x4D000000
+
+config FDT_MAX_SIZE
+	hex "Space reserved for the OS device tree"
+	default 0x00100000
+
+config NV_ADDR
+	hex "Warm-reset persistent boot-state word (RAM backed NV register)"
+	default 0x8DF00000 if RISCV
+	default 0x4DF00000
+	help
+	  Two 32-bit words that survive a warm (watchdog) reset. Used for the
+	  consecutive-failed-boot counter. Boards with a real non-volatile
+	  register (RTC backup, PMIC scratch) override board_nv_read/write.
+
+endmenu
+
+menu "Boot flow"
+
+config BOOTDELAY
+	int "Seconds to wait for a key before autoboot (-1: no autoboot)"
+	default 2
+	depends on SHELL
+
+config FALCON
+	bool "Falcon mode (SPL boots the kernel directly)"
+	default n
+	help
+	  The SPL loads a prepared kernel + device tree container from the
+	  'falcon' flash partition and jumps straight into the OS, skipping
+	  the main stage entirely. Falls back to the main stage if the
+	  container is missing/invalid, an update is pending, or the kernel
+	  failed to come up FALCON/BOOTLIMIT times.
+
+config FALCON_ABORT_MS
+	int "Time the SPL waits for a console key to skip falcon mode (ms)"
+	default 0
+	depends on FALCON
+	help
+	  0 keeps the fastest possible boot: falcon is only skipped when a
+	  character is already pending in the UART (key held down at reset).
+
+config AB_UPDATE
+	bool "A/B slot switching with boot counting"
+	default y
+
+config BOOTLIMIT
+	int "Boot attempts before a slot is declared bad"
+	default 3
+
+config BOOTCOUNT_NV
+	bool "Count consecutive failed boots in the NV register"
+	default y
+	help
+	  Every hand-off to the OS increments a counter in the NV register;
+	  the OS must clear it once it is up (see README). After BOOTLIMIT
+	  failed attempts the next boot source is tried: active slot ->
+	  other slot -> golden recovery image -> recovery mode.
+
+config BOOTARGS
+	string "Default kernel command line"
+	default "console=ttyS0 earlycon" if RISCV
+	default "console=ttyAMA0 earlycon"
+
+config BOOT_SLOT_A
+	string "Boot source for slot A"
+	default "flash:slot_a"
+	help
+	  flash:<partition>          FIT stored raw in a flash partition
+	  <blkdev>:<part>            FIT stored raw in a disk partition
+	  <blkdev>:<part>:<path>     FIT file on a FAT/ext4 partition
+	  (blkdev: virtio0, mmc0; part 0 = whole device)
+
+config BOOT_SLOT_B
+	string "Boot source for slot B"
+	default "flash:slot_b"
+
+config BOOT_RECOVERY
+	string "Boot source for the golden recovery image"
+	default "flash:recovery"
+
+endmenu
+
+menu "Image formats"
+
+config FIT
+	bool "FIT image (.itb) support"
+	default y
+
+config FIT_BEST_MATCH
+	bool "Select FIT configuration by board compatible / revision"
+	default y
+	depends on FIT
+
+config GZIP
+	bool "gzip compressed kernels in FIT images"
+	default y
+	depends on FIT
+
+config OF_PATCH
+	bool "Runtime device tree patching (/chosen, initrd, reservations)"
+	default y
+
+endmenu
+
+menu "Security"
+
+choice
+	prompt "Signature verification policy"
+	default VERIFY_WARN
+
+config VERIFY_NONE
+	bool "No signature support (hashes only)"
+
+config VERIFY_WARN
+	bool "Verify, warn on failure (development)"
+
+config VERIFY_ENFORCE
+	bool "Verify, refuse to boot on failure (production)"
+
+endchoice
+
+config SIGNATURE
+	bool
+	default y if !VERIFY_NONE
+
+config RSA_KEY
+	string "RSA public/private key (PEM) used to derive the built-in public key"
+	default "keys/dev.pem"
+	depends on SIGNATURE
+	help
+	  Only the public half is compiled in. RSA-2048 and RSA-4096 are
+	  supported. The SHA-256 of the public key is compared with the
+	  value in the OTP fuses.
+
+config OTP
+	bool "OTP fuse support (root key hash, rollback counter, lifecycle)"
+	default y
+
+config OTP_FLASH_EMUL
+	bool "Emulate OTP fuses in a flash sector"
+	default y
+	depends on OTP && CFI_FLASH
+	help
+	  For QEMU and boards without fuses. Bits can only be programmed
+	  1 -> 0 and the driver never erases the sector.
+
+config ANTI_ROLLBACK
+	bool "Anti-rollback using the OTP version counter"
+	default y
+	depends on OTP
+
+config ENV_LOCKDOWN
+	bool "Lock down the environment (production)"
+	default n
+	help
+	  Only boot-state variables (slot, bootcount, upgrade_available,
+	  falcon) are taken from flash; everything else comes from the
+	  compiled-in defaults and cannot be changed.
+
+endmenu
+
+menu "Reliability and recovery"
+
+config WATCHDOG
+	bool "Hardware watchdog"
+	default y
+
+config WDT_TIMEOUT
+	int "Watchdog timeout armed before OS hand-off (seconds)"
+	default 30
+	depends on WATCHDOG
+
+config WDT_BOOT_ENABLE
+	bool "Arm the watchdog while the bootloader itself runs"
+	default y
+	depends on WATCHDOG
+
+config WDT_I6300ESB
+	bool "Intel 6300ESB PCI watchdog (QEMU -device i6300esb)"
+	default y
+	depends on WATCHDOG && PCI
+
+config WDT_SP805
+	bool "ARM SP805 watchdog (real hardware, not tested in QEMU)"
+	default n
+	depends on WATCHDOG && (ARM || ARM64)
+
+config WDT_SP805_BASE
+	hex "SP805 base address"
+	default 0x1c0f0000
+	depends on WDT_SP805
+
+config RECOVERY
+	bool "Serial (YMODEM) emergency recovery mode"
+	default y
+
+config RECOVERY_KEY
+	bool "Enter recovery when 'r' is held on the console at reset"
+	default y
+	depends on RECOVERY
+
+endmenu
+
+menu "Drivers"
+
+config CFI_FLASH
+	bool "CFI parallel NOR flash (Intel command set)"
+	default y
+
+config VIRTIO_MMIO
+	bool
+	default y if VIRTIO_BLK || VIRTIO_NET
+
+config VIRTIO_BLK
+	bool "virtio-blk (MMIO transport)"
+	default y
+
+config PCI
+	bool "PCI ECAM host (minimal)"
+	default y
+
+config SDHCI
+	bool "SD/eMMC via SDHCI (PCI)"
+	default y
+	depends on PCI
+
+config PARTITIONS
+	bool "MBR / GPT partition tables"
+	default y
+
+config FS_FAT
+	bool "FAT16/FAT32 (read-only)"
+	default y
+
+config FS_EXT4
+	bool "ext2/ext4 (read-only)"
+	default y
+
+endmenu
+
+menu "Console and shell"
+
+config SILENT
+	bool "Silent console (errors only)"
+	default n
+
+config SHELL
+	bool "Interactive shell"
+	default y
+
+config SHELL_PASSWORD_SHA256
+	string "SHA-256 (hex) of the password that unlocks the shell (empty: none)"
+	default ""
+	depends on SHELL
+
+config CMD_MEMORY
+	bool "md / mw"
+	default y
+	depends on SHELL
+
+config CMD_STORAGE
+	bool "flash / blk / ls / load commands"
+	default y
+	depends on SHELL
+
+config CMD_LOADY
+	bool "loady (YMODEM download)"
+	default y
+	depends on SHELL && RECOVERY
+
+endmenu
+
+menu "Networking (development)"
+
+config NET
+	bool "Network boot support (DHCP, TFTP)"
+	default n
+
+config VIRTIO_NET
+	bool "virtio-net (MMIO transport)"
+	default y
+	depends on NET
+
+endmenu
